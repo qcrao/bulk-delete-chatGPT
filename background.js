@@ -217,6 +217,44 @@ async function refreshAccount() {
   return account;
 }
 
+// Reasons the server refuses a run; the tab then stops the run already going.
+const RUN_REFUSALS = new Set(["auth", "daily_limit", "pro_only"]);
+
+// A free run the popup started from the cached account, without waiting for
+// the server. Claimed here so it still counts if the popup closes. The run is
+// taken off the cached count first, so the next click (or a reopened popup)
+// waits for the server even when the claim below cannot reach it.
+async function claimUsageForRun({ operation, tabId, runId }) {
+  await takeCachedRun(operation);
+  try {
+    return await apiFetch("/usage/claim", { method: "POST", body: { action: operation } });
+  } catch (error) {
+    const reason = error.status === 401 ? "auth" : error.body?.reason;
+    if (RUN_REFUSALS.has(reason) && tabId && runId) {
+      await chrome.scripting
+        .executeScript({
+          target: { tabId },
+          func: (id, why) => {
+            window.ChatGPTBulkDeleteAbort = { runId: id, reason: why };
+          },
+          args: [runId, reason]
+        })
+        .catch((abortError) => console.warn("Could not stop the refused run:", abortError));
+    }
+    throw error;
+  }
+}
+
+async function takeCachedRun(operation) {
+  if (operation !== "delete") return;
+  const { [ACCOUNT_CACHE_KEY]: account } = await storageGet([ACCOUNT_CACHE_KEY]);
+  const left = account?.usage?.deleteRunsLeftToday;
+  if (!(left > 0)) return;
+  await storageSet({
+    [ACCOUNT_CACHE_KEY]: { ...account, usage: { ...account.usage, deleteRunsLeftToday: left - 1 } }
+  });
+}
+
 async function getCachedAccount() {
   const result = await storageGet([SESSION_TOKEN_KEY, ACCOUNT_CACHE_KEY, LEGACY_UPGRADE_KEY]);
   if (!result[SESSION_TOKEN_KEY]) return { signedIn: false };
@@ -294,6 +332,7 @@ const handlers = {
     }),
   claimUsage: async ({ operation }) =>
     apiFetch("/usage/claim", { method: "POST", body: { action: operation } }),
+  claimUsageForRun: (request) => claimUsageForRun(request),
   lifetimeQuote: () => apiFetch("/billing/lifetime-quote"),
   checkout: async ({ plan }) => {
     const { url } = await apiFetch("/billing/checkout", { method: "POST", body: { plan } });

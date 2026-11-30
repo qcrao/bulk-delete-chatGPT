@@ -561,8 +561,14 @@ function renderCheckoutButton() {
       : t("pricing.fine.recurring");
 }
 
-function applyAccount(account) {
+// How long an account fetched earlier may decide a run without asking the
+// server (a Pro that just expired, a free run used on another device).
+const ACCOUNT_TRUST_MS = 10 * 60 * 1000;
+
+// fetchedAt: when the server sent this account; the cached copy keeps its own.
+function applyAccount(account, fetchedAt = Date.now()) {
   state.account = account;
+  state.accountFetchedAt = account ? fetchedAt : 0;
   state.lifetimeQuote = null;
   renderMain();
   if (currentView() === "account") renderAccount();
@@ -628,7 +634,7 @@ async function handleSignIn() {
   try {
     await sendToBackground("signIn");
     const cached = await sendToBackground("getCachedAccount");
-    applyAccount(cached.account);
+    applyAccount(cached.account, cached.account?.fetchedAt || 0);
     showView(cached.legacyUpgraded ? "legacy" : "main");
   } catch (error) {
     console.warn("Sign-in failed:", error);
@@ -714,18 +720,26 @@ function freeMaxPerRun() {
   return state.account?.usage?.freeMaxPerRun ?? 10;
 }
 
-// Decides the run from the account fetched when the popup opened, so the
-// first conversation doesn't wait on the network. Returns null when the
-// server has to decide (free user with no runs left, or no account yet).
-function startClaimWithoutWaiting(operation) {
-  if (!state.account) return null;
+// Decides the run from a recently fetched account, so the first conversation
+// doesn't wait on the network. Returns null when the server has to decide:
+// no account, an account older than ACCOUNT_TRUST_MS, or a free user with no
+// runs left.
+function startClaimWithoutWaiting(operation, tabId, runId) {
+  if (!state.account || Date.now() - (state.accountFetchedAt || 0) > ACCOUNT_TRUST_MS) return null;
   // The server records nothing for Pro, so there is nothing to claim.
   if (isPro()) return { maxPerRun: null };
-  if (operation !== "delete" || !(state.account.usage?.deleteRunsLeftToday > 0)) return null;
+  const left = state.account.usage?.deleteRunsLeftToday;
+  if (operation !== "delete" || !(left > 0)) return null;
 
-  // Still counted against today's free run, just not waited for.
-  sendToBackground("claimUsage", { operation })
-    .catch((error) => console.warn("Background claimUsage failed:", error))
+  // Taken off at once so a quick second click waits for the server.
+  state.account = { ...state.account, usage: { ...state.account.usage, deleteRunsLeftToday: left - 1 } };
+  // Claimed by the background, which stops the run in the tab if refused.
+  sendToBackground("claimUsageForRun", { operation, tabId, runId })
+    .catch((error) => {
+      console.warn("Background claimUsage failed:", error);
+      if (error.status === 401) handleAuthLost();
+      else if (error.body?.reason === "daily_limit") showDailyLimit(error.body.resetsAt);
+    })
     .finally(() => refreshAccount());
   return { maxPerRun: freeMaxPerRun() };
 }
@@ -756,9 +770,10 @@ async function runBulkOperation(operation) {
       return;
     }
 
-    // Start at once whenever the cached account already allows the run; only
-    // a free user with no runs left (per the cache) waits for the server.
-    let claim = startClaimWithoutWaiting(operation);
+    // Start at once whenever a recent account already allows the run;
+    // otherwise wait for the server.
+    const runId = crypto.randomUUID();
+    let claim = startClaimWithoutWaiting(operation, tab.id, runId);
     if (!claim) {
       try {
         claim = await sendToBackground("claimUsage", { operation });
@@ -779,15 +794,17 @@ async function runBulkOperation(operation) {
           openPricing();
           return;
         }
-        // Server unreachable: don't hold the user up, run with the free cap.
-        console.warn("claimUsage failed; running with the free cap:", error);
-        claim = { maxPerRun: freeMaxPerRun() };
+        // Only the server can allow this run, and it can't be reached.
+        console.warn("claimUsage failed:", error);
+        resetOperationButton(buttonId);
+        showNotice(t("notice.serverRetry"));
+        return;
       }
     }
 
     updateProgressBar(buttonId, 0);
     const delaySettings = await SettingsManager.getSettings();
-    await setOperationSettings(tab.id, { ...delaySettings, maxPerRun: claim.maxPerRun ?? null });
+    await setOperationSettings(tab.id, { ...delaySettings, maxPerRun: claim.maxPerRun ?? null, runId });
     await executeScriptFiles(tab.id, [scriptName]);
   } catch (error) {
     console.error(`Failed to run ${operation}:`, error);
@@ -836,6 +853,14 @@ chrome.runtime.onMessage.addListener((request) => {
   const processedCount = Number(request.processedCount || 0);
   const skippedCount = Number(request.skippedCount || 0);
   const limitedFrom = Number(request.limitedFrom || 0);
+
+  // The server refused the run after it had started; the claim's error
+  // handler already says why.
+  if (request.aborted) {
+    resetOperationButton(request.buttonId);
+    refreshAccount();
+    return;
+  }
 
   if (skippedCount > 0) {
     resetOperationButton(request.buttonId);
@@ -1018,7 +1043,7 @@ async function initializeAccount() {
   }
 
   if (cached.account) {
-    applyAccount(cached.account);
+    applyAccount(cached.account, cached.account.fetchedAt || 0);
     showView(cached.legacyUpgraded ? "legacy" : "main");
     refreshAccount();
     return;

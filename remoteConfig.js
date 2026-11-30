@@ -112,8 +112,9 @@ if (typeof window.remoteConfigLoaded === "undefined") {
     });
   }
 
-  // `fresh` bypasses the background's cache so a rollback applies to the very
-  // next bulk run.
+  // `fresh` bypasses the background's cache so a rollback reaches the next
+  // bulk run. That run waits only briefly for it (REMOTE_CONFIG_WAIT_MS in
+  // conversationHandler.js); a later answer is applied mid-run.
   async function refresh({ fresh = false } = {}) {
     try {
       const response = await fetchRemoteConfig(fresh);

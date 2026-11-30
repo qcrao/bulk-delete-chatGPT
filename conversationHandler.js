@@ -22,6 +22,8 @@ if (typeof window.conversationHandlerLoaded === "undefined") {
   const API_FALLBACK_STAGES = new Set([...RETRYABLE_STAGES, "row_detached"]);
   // Longest the first conversation waits for the uncached remote UI config.
   const REMOTE_CONFIG_WAIT_MS = 800;
+  // Longest a reload after the run waits for the run's analytics event.
+  const EVENT_WAIT_BEFORE_RELOAD_MS = 1500;
   // Ways to open a row's three-dot menu, tried in order (see openConversationMenu).
   const MENU_OPENERS = {
     click: (button) => DOMHandler.dispatchClickSequence(button),
@@ -143,8 +145,18 @@ if (typeof window.conversationHandlerLoaded === "undefined") {
         return true;
       });
 
+      const operationSettings = window.ChatGPTBulkDeleteOperationSettings || {};
+      // Set by the background when the server refuses a free run that had
+      // already started (see claimUsageForRun); the run then stops.
+      const runId = operationSettings.runId || null;
+      const abortReason = () => {
+        const abort = window.ChatGPTBulkDeleteAbort;
+        return runId && abort && abort.runId === runId ? abort.reason : null;
+      };
+      let aborted = null;
+
       // Free plan: the popup passes maxPerRun; only the first N selected are processed.
-      const maxPerRun = Number((window.ChatGPTBulkDeleteOperationSettings || {}).maxPerRun);
+      const maxPerRun = Number(operationSettings.maxPerRun);
       let limitedFrom = 0;
       if (Number.isFinite(maxPerRun) && maxPerRun > 0 && selectedConversations.length > maxPerRun) {
         limitedFrom = selectedConversations.length;
@@ -153,7 +165,8 @@ if (typeof window.conversationHandlerLoaded === "undefined") {
 
       // Pick up selector fixes published since the page was opened, but wait
       // at most a moment: the config loaded with the page is usually current,
-      // and a late answer is still applied in place mid-run.
+      // and a late answer is still applied in place mid-run. So a slow worker
+      // can leave the first few conversations on the previous config.
       if (window.RemoteConfig) {
         await Promise.race([
           window.RemoteConfig.refresh({ fresh: true }),
@@ -164,8 +177,11 @@ if (typeof window.conversationHandlerLoaded === "undefined") {
       console.log(`Selected conversations for ${operation}:`, selectedConversations.length);
       ChromeUtils.sendProgress(buttonId, 0);
       
-      // Analytics only: don't make the first conversation wait for it.
-      APIUtils.sendEvent(EVENTS[operation.toUpperCase()], selectedConversations.length);
+      // Analytics only: don't make the first conversation wait for it. A
+      // reload at the end waits for it, so the request isn't cancelled.
+      const eventSent = Promise.resolve(
+        APIUtils.sendEvent(EVENTS[operation.toUpperCase()], selectedConversations.length)
+      ).catch(() => {});
 
       let processedCount = 0;
       let skippedCount = 0;
@@ -190,6 +206,11 @@ if (typeof window.conversationHandlerLoaded === "undefined") {
       const domFailures = [];
 
       for (let i = 0; i < selectedConversations.length; i++) {
+        aborted = abortReason();
+        if (aborted) {
+          console.log(`Run stopped by the server (${aborted}) after ${i} conversation(s)`);
+          break;
+        }
         const checkbox = selectedConversations[i];
         const selectedRoute = checkbox?.dataset?.bulkDeleteRoute || null;
         let apiFailure = null;
@@ -267,7 +288,7 @@ if (typeof window.conversationHandlerLoaded === "undefined") {
       const lastBatchIndex = Math.floor(
         (selectedConversations.length - 1) / UI_CONFIG.OPERATION_DELAY.BATCH_SIZE
       );
-      if (apiRun.enabled) {
+      if (apiRun.enabled && !aborted) {
         const byRoute = new Map();
         for (const failure of failures) {
           if (!failure.route || failure.apiFailure || !API_FALLBACK_STAGES.has(failure.stage)) continue;
@@ -304,7 +325,7 @@ if (typeof window.conversationHandlerLoaded === "undefined") {
       // Sidebar retry (7.8): everything when the backend fallback is off,
       // otherwise only what the backend could not rescue.
       const retryByRoute = new Map();
-      for (const failure of failures) {
+      for (const failure of aborted ? [] : failures) {
         if (!failure.route || handledRoutes.has(failure.route) || !RETRYABLE_STAGES.has(failure.stage)) continue;
         if (!retryByRoute.has(failure.route)) {
           if (retryByRoute.size >= MAX_RETRIES_PER_RUN) continue;
@@ -359,7 +380,8 @@ if (typeof window.conversationHandlerLoaded === "undefined") {
         skippedCount,
         totalCount: selectedConversations.length,
         limitedFrom,
-        pageReload: reloadPage
+        pageReload: reloadPage,
+        aborted
       };
       ChromeUtils.sendComplete(buttonId, result);
       // Also when the backend rescued everything: the sidebar failures are
@@ -368,11 +390,15 @@ if (typeof window.conversationHandlerLoaded === "undefined") {
         this.reportFailures(operation, result, failures, retriedCount, { domFailures, api: apiRun.stats });
       }
       // Every selected chat deleted: celebrate. A reload waits for it to end.
-      const celebration = operation === "DELETE" && processedCount > 0 && skippedCount === 0 && window.BDConfetti
+      const allDone = processedCount > 0 && skippedCount === 0 && !limitedFrom && !aborted;
+      const celebration = operation === "DELETE" && allDone && window.BDConfetti
         ? window.BDConfetti.launch().catch(() => {})
         : null;
       if (reloadPage) {
-        if (celebration) await celebration;
+        await Promise.all([
+          celebration,
+          Promise.race([eventSent, CommonUtils.delay(EVENT_WAIT_BEFORE_RELOAD_MS)])
+        ]);
         this.reloadAfterApiRun(apiRun.doneIds);
       }
       return result;
@@ -843,9 +869,13 @@ if (typeof window.conversationHandlerLoaded === "undefined") {
         const name = order[attempt];
         // A slow menu from the previous attempt may have opened by now; every
         // opener toggles it, so firing another one would close it again.
-        if (attempt > 0 && this.isConversationMenuOpen()) {
+        if (attempt > 0 && this.isConversationMenuOpen(menuButton)) {
           console.log(`Menu opened late after ${order[attempt - 1]}; waiting for it...`);
-          const lateButton = await this.waitForOperationButton(operation);
+          const lateButton = await this.waitForOperationButton(
+            operation,
+            document,
+            UI_CONFIG.TIMEOUTS.ELEMENT_WAIT_SHORT
+          );
           if (lateButton) preferredMenuOpener = order[attempt - 1];
           return lateButton;
         }
@@ -868,10 +898,16 @@ if (typeof window.conversationHandlerLoaded === "undefined") {
       return null;
     },
 
-    isConversationMenuOpen() {
-      return Array.from(
-        document.querySelectorAll(`[role="menu"], ${UI_CONFIG.SELECTORS.MENU_ITEM}`)
-      ).some((element) => CommonUtils.isElementVisible(element));
+    // Only this row's menu counts: another menu left open elsewhere on the
+    // page must not stop the next opener from being tried.
+    isConversationMenuOpen(menuButton) {
+      if (!menuButton) return false;
+      if (menuButton.getAttribute("aria-expanded") === "true" || menuButton.dataset.state === "open") {
+        return true;
+      }
+      const menuId = menuButton.getAttribute("aria-controls");
+      const menu = menuId ? document.getElementById(menuId) : null;
+      return Boolean(menu && CommonUtils.isElementVisible(menu));
     },
 
     logVisibleMenuItems() {
