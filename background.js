@@ -246,12 +246,13 @@ async function claimUsageForRun({ operation, tabId, runId }) {
 }
 
 async function takeCachedRun(operation) {
-  if (operation !== "delete") return;
+  const usageKey = { delete: "deleteRunsLeftToday", export: "exportRunsLeftToday" }[operation];
+  if (!usageKey) return;
   const { [ACCOUNT_CACHE_KEY]: account } = await storageGet([ACCOUNT_CACHE_KEY]);
-  const left = account?.usage?.deleteRunsLeftToday;
+  const left = account?.usage?.[usageKey];
   if (!(left > 0)) return;
   await storageSet({
-    [ACCOUNT_CACHE_KEY]: { ...account, usage: { ...account.usage, deleteRunsLeftToday: left - 1 } }
+    [ACCOUNT_CACHE_KEY]: { ...account, usage: { ...account.usage, [usageKey]: left - 1 } }
   });
 }
 
@@ -333,6 +334,13 @@ const handlers = {
   claimUsage: async ({ operation }) =>
     apiFetch("/usage/claim", { method: "POST", body: { action: operation } }),
   claimUsageForRun: (request) => claimUsageForRun(request),
+  // From the export's "saved" message on the ChatGPT page: the browser's
+  // download list shows the file and can open its folder (no downloads
+  // permission needed).
+  openDownloads: async () => {
+    await chrome.tabs.create({ url: "chrome://downloads/" });
+    return { success: true };
+  },
   lifetimeQuote: () => apiFetch("/billing/lifetime-quote"),
   checkout: async ({ plan }) => {
     const { url } = await apiFetch("/billing/checkout", { method: "POST", body: { plan } });

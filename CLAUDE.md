@@ -20,6 +20,7 @@ This is a Chrome extension called "ChatGPT Bulk Delete" that allows users to bul
   - `addCheckboxes.js`: Adds checkboxes to conversation items
   - `bulkDeleteConversations.js`: Handles bulk deletion logic
   - `bulkArchiveConversations.js`: Handles bulk archiving (premium feature)
+  - `bulkExportConversations.js` + `conversationExport.js`: Bulk export to Markdown with images, one .zip download. Reads through ChatGPT's `/backend-api` (`chatgptApi.js` `get()`), random gap between requests (`UI_CONFIG.EXPORT`); free plan: one export run a day, max 10 per run (worker `/usage/claim` action `export`)
   - `toggleCheckboxes.js`: Toggle all checkboxes on/off
   - `removeCheckboxes.js`: Removes all added checkboxes
 

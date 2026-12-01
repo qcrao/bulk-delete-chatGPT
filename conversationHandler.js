@@ -389,9 +389,9 @@ if (typeof window.conversationHandlerLoaded === "undefined") {
       if (failures.length > 0 || domFailures.length > 0) {
         this.reportFailures(operation, result, failures, retriedCount, { domFailures, api: apiRun.stats });
       }
-      // Every selected chat deleted: celebrate. A reload waits for it to end.
+      // Every selected chat deleted/archived: celebrate. A reload waits for it to end.
       const allDone = processedCount > 0 && skippedCount === 0 && !limitedFrom && !aborted;
-      const celebration = operation === "DELETE" && allDone && window.BDConfetti
+      const celebration = allDone && window.BDConfetti
         ? window.BDConfetti.launch().catch(() => {})
         : null;
       if (reloadPage) {

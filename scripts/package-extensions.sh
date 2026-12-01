@@ -32,10 +32,12 @@ FILES=(
   background.js
   bulkArchiveConversations.js
   bulkDeleteConversations.js
+  bulkExportConversations.js
   chatgptApi.js
   checkboxManager.js
   confetti.js
   config.js
+  conversationExport.js
   conversationHandler.js
   conversationPreview.js
   domHandler.js

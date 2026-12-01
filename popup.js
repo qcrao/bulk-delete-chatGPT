@@ -11,6 +11,7 @@ const CORE_SCRIPT_FILES = [
   "confetti.js",
   "checkboxManager.js",
   "conversationPreview.js",
+  "conversationExport.js",
   "selectionBar.js"
 ];
 
@@ -130,6 +131,27 @@ async function countSelectedConversations(tabId) {
     window.CommonUtils ? window.CommonUtils.getSelectedConversations().length : 0
   );
   return Number(result?.result || 0);
+}
+
+// Export reads through ChatGPT's backend: off on Firefox and behind a remote
+// switch. Checked before claiming, so a free run isn't used up for nothing.
+// A delete, archive or export still running on this ChatGPT page (the popup
+// may have been closed and reopened since it started). Starting another run
+// then would claim a free run for nothing, or delete chats before they are
+// exported.
+async function bulkRunInProgress(tabId) {
+  const [result] = await executeScriptFunction(tabId, () => {
+    const running = window.ChatGPTBulkDelete?.state?.operationsInProgress;
+    return Boolean(running && ["bulkDelete", "bulkArchive", "bulkExport"].some((name) => running.has(name)));
+  });
+  return Boolean(result?.result);
+}
+
+async function canExportInTab(tabId) {
+  const [result] = await executeScriptFunction(tabId, () =>
+    Boolean(window.ChatGPTApi && window.ChatGPTApi.canExport && window.ChatGPTApi.canExport())
+  );
+  return Boolean(result?.result);
 }
 
 function getActiveTab() {
@@ -291,6 +313,7 @@ async function initializeSettings() {
 
 const state = {
   account: null, // GET /me response
+  exportIsNew: true, // "New" badge on Bulk Export until the first export
   viewStack: [],
   selectedPlan: "yearly",
   lifetimeQuote: null // { amount, credit } in cents
@@ -372,7 +395,33 @@ function createTextSpan(className, textContent) {
   return span;
 }
 
+const OPERATIONS = {
+  delete: { buttonId: "bulk-delete", script: "bulkDeleteConversations.js" },
+  archive: { buttonId: "bulk-archive", script: "bulkArchiveConversations.js" },
+  export: { buttonId: "bulk-export", script: "bulkExportConversations.js" }
+};
+
+// Free runs left today for an operation that has a daily allowance.
+function runsLeftToday(operation) {
+  const usage = state.account?.usage;
+  if (operation === "delete") return usage?.deleteRunsLeftToday;
+  if (operation === "export") return usage?.exportRunsLeftToday;
+  return undefined;
+}
+
 function setDefaultButtonContent(button, buttonId) {
+  if (buttonId === "bulk-export") {
+    const children = [createTextSpan("button-text", t("main.bulkExport"))];
+    if (state.account && !isPro()) {
+      const max = state.account.usage?.freeMaxPerRun ?? 10;
+      children.push(createTextSpan("button-tag muted-tag", t("main.maxPerRun", { max })));
+    }
+    if (state.exportIsNew) children.push(createTextSpan("new-badge", t("main.newBadge")));
+    button.title = t("main.bulkExport.title");
+    button.replaceChildren(...children);
+    return;
+  }
+
   if (buttonId === "bulk-archive") {
     const children = [createTextSpan("button-text", t("main.bulkArchive"))];
     if (!isPro()) children.push(createTextSpan("button-tag", "PRO"));
@@ -420,7 +469,7 @@ function renderMain() {
       entitlement().plan === "lifetime" ? t("main.proNote.lifetime") : t("main.proNote.pro");
   }
 
-  for (const id of ["bulk-delete", "bulk-archive"]) {
+  for (const { buttonId: id } of Object.values(OPERATIONS)) {
     const button = $(id);
     if (!button.classList.contains("progress")) setDefaultButtonContent(button, id);
   }
@@ -676,23 +725,29 @@ function updateProgressBar(buttonId, progress) {
   button.style.setProperty("--progress", `${progress - 100}%`);
   button.setAttribute("data-progress", progress);
 
-  const deleting = buttonId === "bulk-delete";
+  const texts = {
+    "bulk-delete": ["progress.deleting", "progress.deleteDone"],
+    "bulk-archive": ["progress.archiving", "progress.archiveDone"],
+    "bulk-export": ["progress.exporting", "progress.exportDone"]
+  }[buttonId] || ["progress.deleting", "progress.deleteDone"];
   const percent = new Intl.NumberFormat(BDI18n.locale, { style: "percent" }).format(progress / 100);
 
   if (progress === 100) {
     button.disabled = true;
-    setProgressButtonContent(button, percent, t(deleting ? "progress.deleteDone" : "progress.archiveDone"));
+    setProgressButtonContent(button, percent, t(texts[1]));
     setTimeout(() => resetOperationButton(buttonId), 500);
   } else {
     button.disabled = true;
-    setProgressButtonContent(button, percent, t(deleting ? "progress.deleting" : "progress.archiving"));
+    setProgressButtonContent(button, percent, t(texts[0]));
   }
 }
 
-function showDailyLimit(resetsAt) {
+function showDailyLimit(resetsAt, operation = "delete") {
+  const exporting = operation === "export";
+  $("limitTitle").textContent = t(exporting ? "limit.export.title" : "limit.title");
   $("limitText").textContent = resetsAt
-    ? t("limit.textWithTime", { when: formatResetsIn(resetsAt) })
-    : t("limit.text");
+    ? t(exporting ? "limit.export.textWithTime" : "limit.textWithTime", { when: formatResetsIn(resetsAt) })
+    : t(exporting ? "limit.export.text" : "limit.text");
   $("limitSheet").hidden = false;
 }
 
@@ -705,8 +760,9 @@ function hideDailyLimit() {
 function confirmBulkOperation(operation) {
   const skip =
     activeNoticeLevel !== "warn" ||
-    $(operation === "delete" ? "bulk-delete" : "bulk-archive").disabled ||
-    (operation === "archive" && !isPro()); // goes straight to pricing
+    $(OPERATIONS[operation].buttonId).disabled ||
+    (operation === "archive" && !isPro()) || // goes straight to pricing
+    operation === "export"; // reads through ChatGPT's backend, not the sidebar
   if (skip) {
     runBulkOperation(operation);
     return;
@@ -728,26 +784,25 @@ function startClaimWithoutWaiting(operation, tabId, runId) {
   if (!state.account || Date.now() - (state.accountFetchedAt || 0) > ACCOUNT_TRUST_MS) return null;
   // The server records nothing for Pro, so there is nothing to claim.
   if (isPro()) return { maxPerRun: null };
-  const left = state.account.usage?.deleteRunsLeftToday;
-  if (operation !== "delete" || !(left > 0)) return null;
+  const left = runsLeftToday(operation);
+  if (!(left > 0)) return null;
 
   // Taken off at once so a quick second click waits for the server.
-  state.account = { ...state.account, usage: { ...state.account.usage, deleteRunsLeftToday: left - 1 } };
+  const usageKey = operation === "export" ? "exportRunsLeftToday" : "deleteRunsLeftToday";
+  state.account = { ...state.account, usage: { ...state.account.usage, [usageKey]: left - 1 } };
   // Claimed by the background, which stops the run in the tab if refused.
   sendToBackground("claimUsageForRun", { operation, tabId, runId })
     .catch((error) => {
       console.warn("Background claimUsage failed:", error);
       if (error.status === 401) handleAuthLost();
-      else if (error.body?.reason === "daily_limit") showDailyLimit(error.body.resetsAt);
+      else if (error.body?.reason === "daily_limit") showDailyLimit(error.body.resetsAt, operation);
     })
     .finally(() => refreshAccount());
   return { maxPerRun: freeMaxPerRun() };
 }
 
 async function runBulkOperation(operation) {
-  const buttonId = operation === "delete" ? "bulk-delete" : "bulk-archive";
-  const scriptName =
-    operation === "delete" ? "bulkDeleteConversations.js" : "bulkArchiveConversations.js";
+  const { buttonId, script: scriptName } = OPERATIONS[operation];
   const button = $(buttonId);
   if (button.disabled) return;
   hideNotice();
@@ -763,10 +818,20 @@ async function runBulkOperation(operation) {
   button.disabled = true;
   try {
     await loadCoreScripts(tab.id);
+    if (await bulkRunInProgress(tab.id)) {
+      resetOperationButton(buttonId);
+      showNotice(t("notice.operationRunning"));
+      return;
+    }
     const selectedCount = await countSelectedConversations(tab.id);
     if (selectedCount === 0) {
       resetOperationButton(buttonId);
       showNotice(t("notice.selectFirst"));
+      return;
+    }
+    if (operation === "export" && !(await canExportInTab(tab.id))) {
+      resetOperationButton(buttonId);
+      showNotice(t("notice.exportUnavailable"));
       return;
     }
 
@@ -784,7 +849,7 @@ async function runBulkOperation(operation) {
         }
         if (error.body?.reason === "daily_limit") {
           resetOperationButton(buttonId);
-          showDailyLimit(error.body.resetsAt);
+          showDailyLimit(error.body.resetsAt, operation);
           refreshAccount();
           return;
         }
@@ -792,6 +857,13 @@ async function runBulkOperation(operation) {
           resetOperationButton(buttonId);
           refreshAccount();
           openPricing();
+          return;
+        }
+        // A server that doesn't know this operation yet (export before the
+        // worker update): retrying won't help.
+        if (operation === "export" && error.status === 400 && error.body?.error === "invalid_action") {
+          resetOperationButton(buttonId);
+          showNotice(t("notice.exportUnavailable"));
           return;
         }
         // Only the server can allow this run, and it can't be reached.
@@ -854,6 +926,11 @@ chrome.runtime.onMessage.addListener((request) => {
   const skippedCount = Number(request.skippedCount || 0);
   const limitedFrom = Number(request.limitedFrom || 0);
 
+  if (request.buttonId === "bulk-export") {
+    handleExportComplete(request, { processedCount, skippedCount, limitedFrom });
+    return;
+  }
+
   // The server refused the run after it had started; the claim's error
   // handler already says why.
   if (request.aborted) {
@@ -883,6 +960,48 @@ chrome.runtime.onMessage.addListener((request) => {
 
   if (!isPro()) refreshAccount();
 });
+
+// Export has its own messages: nothing to reload, and images can fail apart
+// from the conversations.
+function handleExportComplete(request, { processedCount, skippedCount, limitedFrom }) {
+  const buttonId = request.buttonId;
+  if (request.aborted) {
+    resetOperationButton(buttonId);
+    refreshAccount();
+    return;
+  }
+  if (request.unavailable) {
+    resetOperationButton(buttonId);
+    showNotice(t("notice.exportUnavailable"));
+    return;
+  }
+
+  const messages = [];
+  if (request.stoppedBy === "rate_limit" || request.stoppedBy === "forbidden") {
+    messages.push(t("notice.exportStopped", { processed: processedCount, total: Number(request.totalCount) || processedCount + skippedCount }));
+  } else if (skippedCount > 0) {
+    messages.push(t("notice.exportPartial", { processed: processedCount, failed: skippedCount }));
+  }
+  const imageFailures = Number(request.imageFailures || 0);
+  if (imageFailures > 0) messages.push(t("notice.exportImages", { count: imageFailures }));
+
+  if (messages.length) {
+    resetOperationButton(buttonId);
+    showNotice(messages.join(" "));
+  } else {
+    updateProgressBar(buttonId, 100);
+    if (processedCount > 0) showNotice(t("notice.exportDone", { count: processedCount }));
+  }
+
+  if (limitedFrom > 0) {
+    showNotice(
+      [...messages, t("notice.exportFreeLimited", { processed: processedCount, selected: limitedFrom })].join(" "),
+      { action: { label: t("notice.exportAllPro"), onClick: () => openPricing() } }
+    );
+  }
+
+  if (!isPro()) refreshAccount();
+}
 
 // ---------------------------------------------------------------------------
 // Billing
@@ -929,6 +1048,8 @@ async function handleOpenPortal() {
 // ---------------------------------------------------------------------------
 
 function initializeButtons() {
+  // Export isn't available on Firefox yet (see ChatGPTApi.canExport).
+  if (/Firefox\//.test(navigator.userAgent)) $("bulk-export").hidden = true;
   $("googleSignIn").addEventListener("click", handleSignIn);
   $("signOutButton").addEventListener("click", handleSignOut);
   $("accountButton").addEventListener("click", () => showView("account", { push: true }));
@@ -943,6 +1064,10 @@ function initializeButtons() {
   addPageScriptListener("remove-checkboxes", "removeCheckboxes.js");
   $("bulk-delete").addEventListener("click", () => confirmBulkOperation("delete"));
   $("bulk-archive").addEventListener("click", () => confirmBulkOperation("archive"));
+  $("bulk-export").addEventListener("click", () => {
+    markExportSeen();
+    confirmBulkOperation("export");
+  });
   $("runWarningContinue").addEventListener("click", () => {
     $("runWarning").hidden = true;
     runBulkOperation($("runWarning").dataset.operation);
@@ -1113,6 +1238,25 @@ async function initializeSiteNotice() {
 // ---------------------------------------------------------------------------
 
 const WHATS_NEW_KEY = "BulkDeleteChatGPT_whatsNew";
+const EXPORT_SEEN_KEY = "BulkDeleteChatGPT_exportSeen";
+
+// The "New" badge stays on Bulk Export until it has been clicked once.
+async function initializeExportBadge() {
+  try {
+    if (!(await chrome.storage.local.get(EXPORT_SEEN_KEY))[EXPORT_SEEN_KEY]) return;
+  } catch (error) {
+    return;
+  }
+  state.exportIsNew = false;
+  const button = $("bulk-export");
+  if (button && !button.classList.contains("progress")) setDefaultButtonContent(button, "bulk-export");
+}
+
+function markExportSeen() {
+  if (!state.exportIsNew) return;
+  state.exportIsNew = false;
+  chrome.storage.local.set({ [EXPORT_SEEN_KEY]: true }).catch(() => {});
+}
 
 async function initializeWhatsNew() {
   let pending = null;
@@ -1318,6 +1462,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   initializeWhatsNew();
   initializeSiteNotice();
   initializeButtons();
+  initializeExportBadge();
   initializeSettings();
   initializeAccount().then(openPricingIfRequested);
 });

@@ -42,7 +42,22 @@ if (typeof window.configLoaded === "undefined") {
     FEATURES: {
       // Conversations the sidebar clicks could not delete/archive are retried
       // through ChatGPT's own backend requests (chatgptApi.js).
-      API_FALLBACK: true
+      API_FALLBACK: true,
+      // Bulk export to Markdown (conversationExport.js).
+      EXPORT: true
+    },
+    EXPORT: {
+      // Every backend request of an export (conversation, file link, image)
+      // waits MIN_GAP_MS plus a random 0..JITTER_MS, so the requests don't
+      // tick at a fixed rate. 429/403 follow API_FALLBACK's rules below.
+      MIN_GAP_MS: 1200,
+      JITTER_MS: 1800,
+      // Now and then a longer break, the way a person pauses.
+      LONG_PAUSE_CHANCE: 0.08,
+      LONG_PAUSE_MIN_MS: 3000,
+      LONG_PAUSE_MAX_MS: 8000,
+      // Images can be several MB.
+      IMAGE_TIMEOUT_MS: 60000
     },
     API_FALLBACK: {
       // Floor between two backend requests, on top of the run's normal pacing.
@@ -276,6 +291,7 @@ if (typeof window.configLoaded === "undefined") {
   const BUTTON_IDS = {
     BULK_DELETE: "bulk-delete",
     BULK_ARCHIVE: "bulk-archive",
+    BULK_EXPORT: "bulk-export",
     ADD_CHECKBOXES: "add-checkboxes",
     TOGGLE_CHECKBOXES: "toggle-checkboxes",
     REMOVE_CHECKBOXES: "remove-checkboxes"
@@ -284,7 +300,8 @@ if (typeof window.configLoaded === "undefined") {
   // Events
   const EVENTS = {
     DELETE: "delete",
-    ARCHIVE: "archive"
+    ARCHIVE: "archive",
+    EXPORT: "export"
   };
 
   // Export to global scope

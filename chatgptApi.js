@@ -59,6 +59,12 @@ if (typeof window.chatgptApiLoaded === "undefined") {
       return features.API_FALLBACK !== false && !/Firefox\//.test(navigator.userAgent);
     },
 
+    // Export only reads through the backend; it has its own remote switch.
+    canExport() {
+      const features = window.UI_CONFIG?.FEATURES || {};
+      return features.EXPORT !== false && !/Firefox\//.test(navigator.userAgent);
+    },
+
     async getToken({ force = false } = {}) {
       if (!force && token && Date.now() - tokenAt < TOKEN_TTL_MS) return token;
       token = null;
@@ -112,6 +118,74 @@ if (typeof window.chatgptApiLoaded === "undefined") {
         return { status: 0, code: error.name === "AbortError" ? "timeout" : "network_error", retryAfterMs: null };
       } finally {
         clearTimeout(timer);
+      }
+    },
+
+    // Read-only GET for the export (conversationExport.js). Same headers, token
+    // refresh and 5xx retry as perform(), but returns the body:
+    //   { ok, status, code, retryAfterMs, json | blob }
+    // `path` is "/backend-api/..." or a same-origin download URL that ChatGPT
+    // handed us (files/download → estuary/content). Anything that would
+    // leave chatgpt.com is refused, so the token never goes elsewhere.
+    async get(path, { minGapMs = 1000, as = "json", timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
+      let url;
+      try {
+        url = new URL(path, location.origin);
+      } catch (error) {
+        return { ok: false, status: 0, code: "bad_url", retryAfterMs: null };
+      }
+      if (url.origin !== location.origin || !url.pathname.startsWith("/backend-api/")) {
+        return { ok: false, status: 0, code: "bad_url", retryAfterMs: null };
+      }
+
+      const once = async () => {
+        await this.waitForGap(minGapMs);
+        const headers = { Authorization: `Bearer ${await this.getToken()}` };
+        if (accountId) headers["chatgpt-account-id"] = accountId;
+        const deviceId = readCookie("oai-did");
+        if (deviceId) headers["oai-device-id"] = deviceId;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+          const response = await fetch(url.href, {
+            headers,
+            credentials: "include",
+            cache: "no-store",
+            signal: controller.signal
+          });
+          const result = {
+            ok: response.ok,
+            status: response.status,
+            code: null,
+            retryAfterMs: parseRetryAfter(response.headers.get("retry-after"))
+          };
+          if (!response.ok) {
+            result.code = readErrorCode(await response.text().catch(() => ""));
+          } else if (as === "blob") {
+            result.blob = await response.blob();
+          } else {
+            result.json = await response.json();
+          }
+          return result;
+        } catch (error) {
+          return { ok: false, status: 0, code: error.name === "AbortError" ? "timeout" : "network_error", retryAfterMs: null };
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+
+      try {
+        let result = await once();
+        if (result.status === 401) {
+          await this.getToken({ force: true });
+          result = await once();
+        } else if (result.status >= 500 || result.status === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 3000));
+          result = await once();
+        }
+        return result;
+      } catch (error) {
+        return { ok: false, status: error.status || 0, code: "session_error", retryAfterMs: null };
       }
     },
 

@@ -682,5 +682,133 @@
   "error.generic": {
     "message": "Something went wrong: {error}",
     "description": "Alert. {error} is a technical message in English."
+  },
+  "export.md.you": {
+    "message": "You",
+    "description": "Heading over the user's messages in an exported Markdown file."
+  },
+  "export.md.chatgpt": {
+    "message": "ChatGPT",
+    "description": "Heading over ChatGPT's replies in an exported Markdown file. Usually kept as the product name."
+  },
+  "export.md.untitled": {
+    "message": "Untitled chat",
+    "description": "Title of an exported conversation that has no title."
+  },
+  "export.md.created": {
+    "message": "Created",
+    "description": "Label in an exported file, followed by the date and time the chat was started."
+  },
+  "export.md.updated": {
+    "message": "Updated",
+    "description": "Label in an exported file, followed by the date and time of the chat's last message."
+  },
+  "export.md.link": {
+    "message": "Link",
+    "description": "Label in an exported file, followed by the chat's chatgpt.com address."
+  },
+  "export.md.attachment": {
+    "message": "Attached file: {name}",
+    "description": "Line in an exported file for a file the user attached (only its name is exported). {name} is the file name."
+  },
+  "export.md.imageMissing": {
+    "message": "[Image could not be downloaded]",
+    "description": "Placeholder in an exported file where an image could not be downloaded."
+  },
+  "export.md.unsupported": {
+    "message": "[Content of type \"{type}\" is not included in the export]",
+    "description": "Placeholder in an exported file for content that has no Markdown form. {type} is ChatGPT's technical name for it."
+  },
+  "main.bulkExport": {
+    "message": "Bulk Export",
+    "description": "Popup button, placed above Bulk Archive and Bulk Delete. Clicking it downloads the conversations the user ticked in the ChatGPT sidebar as Markdown (.md) files with their images, in one .zip file. Nothing is deleted. Keep it short (button width ~300px, may sit next to a small \"max 10\" tag)."
+  },
+  "main.bulkExport.title": {
+    "message": "Download the selected conversations as Markdown files, with their images",
+    "description": "Tooltip on the Bulk Export button. Markdown is a plain-text file format (.md); keep the word Markdown."
+  },
+  "progress.exporting": {
+    "message": "Exporting…",
+    "description": "Text on the Bulk Export button while the export runs, next to a percentage."
+  },
+  "progress.exportDone": {
+    "message": "Export complete",
+    "description": "Text on the Bulk Export button for a moment after every selected conversation was exported and the download started."
+  },
+  "notice.exportPartial": {
+    "message": "{processed, plural, one {# conversation exported} other {# conversations exported}}, {failed} could not be exported.",
+    "description": "Popup notice after an export where some conversations could not be read from ChatGPT. The others are in the downloaded file. {processed} and {failed} are numbers."
+  },
+  "notice.exportStopped": {
+    "message": "ChatGPT is limiting requests, so the export stopped after {processed} of {total}. The download has those; try the rest later.",
+    "description": "Popup notice when ChatGPT rate-limited (or refused) the export requests and it stopped early. The downloaded file holds the conversations exported so far. {processed} and {total} are numbers."
+  },
+  "notice.exportImages": {
+    "message": "{count, plural, one {# image} other {# images}} could not be downloaded; the Markdown marks where.",
+    "description": "Popup notice after an export where some images could not be downloaded. The Markdown files contain a placeholder line in their place. {count} is a number."
+  },
+  "notice.exportUnavailable": {
+    "message": "Export is temporarily unavailable. Please try again later.",
+    "description": "Popup notice when export is switched off remotely or not supported in this browser."
+  },
+  "notice.exportFreeLimited": {
+    "message": "Free plan: exported the first {processed} of {selected, plural, one {# selected conversation} other {# selected conversations}}.",
+    "description": "Popup notice after a free-plan export, when the user ticked more conversations than the free per-run limit. Followed by the link notice.exportAllPro. {processed} and {selected} are numbers."
+  },
+  "notice.exportAllPro": {
+    "message": "Export all with Pro",
+    "description": "Link at the end of notice.exportFreeLimited; opens the Pro plans page."
+  },
+  "limit.export.title": {
+    "message": "Today's free export is used",
+    "description": "Title of the sheet shown when a free user clicks Bulk Export a second time on the same day (free plan: one export run per day)."
+  },
+  "limit.export.text": {
+    "message": "Go Pro to export as much as you like, right now.",
+    "description": "Body of the free-export-used sheet when the reset time is unknown. Above the button limit.upgrade."
+  },
+  "limit.export.textWithTime": {
+    "message": "Your next free export unlocks {when}. Go Pro to export as much as you like, right now.",
+    "description": "Body of the free-export-used sheet. {when} is a relative time such as \"in 5 hours\" (already translated)."
+  },
+  "error.bulkExport": {
+    "message": "Bulk export failed: {error}",
+    "description": "Alert on the ChatGPT page when the export crashed. {error} is a technical message in English."
+  },
+  "export.md.webImage": {
+    "message": "[Image: {query}]",
+    "description": "Placeholder in an exported Markdown file where ChatGPT showed a web image that could not be found in the saved data. {query} is the English image search text ChatGPT used."
+  },
+  "export.badge": {
+    "message": "Exported",
+    "description": "Small green tag shown at the end of a conversation row in the ChatGPT sidebar after it was exported (stays until the page reloads; hidden while the row is hovered). Very short: one word, about 10 characters max, follows a ✓ mark."
+  },
+  "export.badge.title": {
+    "message": "Exported. Still selected, so you can delete it next.",
+    "description": "Tooltip on the checkbox of a conversation that was just exported. The checkbox stays ticked on purpose."
+  },
+  "notice.exportDone": {
+    "message": "{count, plural, one {Exported # conversation.} other {Exported # conversations.}} They're still selected, so you can delete them now.",
+    "description": "Popup notice after a fully successful export (the .zip or .md download has started). The exported conversations stay ticked so the user can click Bulk Delete next. {count} is a number."
+  },
+  "export.toast.title": {
+    "message": "{count, plural, one {# conversation exported} other {# conversations exported}}",
+    "description": "Title of the message shown at the bottom of the ChatGPT page when an export has finished and the file download started. {count} is a number."
+  },
+  "export.toast.saved": {
+    "message": "Saved to your Downloads folder as {file}",
+    "description": "Second line of that message. {file} is the downloaded file name, e.g. \"ChatGPT export 2026-12-01.zip\". \"Downloads folder\" = the browser's default download folder."
+  },
+  "export.toast.open": {
+    "message": "Show in downloads",
+    "description": "Button in that message. Opens the browser's download list (chrome://downloads), where the user can open the file or its folder. Short."
+  },
+  "notice.operationRunning": {
+    "message": "Another bulk action is still running on this page. Wait for it to finish, then try again.",
+    "description": "Popup notice when the user starts a bulk delete, archive or export while one of them is still running on the same ChatGPT page (e.g. after closing and reopening the popup)."
+  },
+  "main.newBadge": {
+    "message": "New",
+    "description": "Tiny badge in the top corner of the Bulk Export button, marking it as a new feature until the user clicks it once. One very short word, ideally one syllable or a few letters (font 9px, small pill)."
   }
 }

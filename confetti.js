@@ -1,5 +1,5 @@
-// Confetti burst from the middle of the screen, shown when a bulk delete
-// finishes without failures. Self-contained canvas animation: no assets, no
+// Confetti burst from the middle of the screen, shown when a bulk delete,
+// archive or export finishes without failures. Self-contained canvas animation: no assets, no
 // page globals touched besides window.BDConfetti.
 if (typeof window.BDConfetti === "undefined") {
   (function () {

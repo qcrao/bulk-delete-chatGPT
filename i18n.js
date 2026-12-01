@@ -342,7 +342,10 @@
   function t(key, params) {
     const message = state.messages[key] ?? state.english[key];
     if (message == null) {
-      console.warn(`[i18n] Missing message: ${key}`);
+      // Before the catalogs arrive (fresh page, or right after the extension
+      // reloads) callers render once and render again when they are ready:
+      // only a key still missing then is a real gap.
+      if (Object.keys(state.english).length) console.warn(`[i18n] Missing message: ${key}`);
       return key;
     }
     try {

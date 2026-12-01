@@ -726,6 +726,7 @@ body[data-view="legacy"] .view-legacy {
   }
 }
 
+.btn-export,
 .btn-archive {
   background: var(--surface-2);
   border: 1px solid var(--line);
@@ -746,6 +747,24 @@ body[data-view="legacy"] .view-legacy {
   inset-inline-start: 12px;
   z-index: 1;
   font-weight: 700;
+}
+
+/* "New" on Bulk Export, in the button's top inline-end corner. */
+.new-badge {
+  position: absolute;
+  top: 4px;
+  inset-inline-end: 6px;
+  z-index: 1;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #10a37f;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .button-tag {

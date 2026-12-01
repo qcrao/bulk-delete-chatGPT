@@ -161,6 +161,10 @@
               : '';
             preview.addPreviewButton(conversation, route, title);
           }
+          // Rows exported in this page keep their "Exported" mark.
+          if (window.ChatGPTExport && route) {
+            window.ChatGPTExport.decorateRow(conversation, route);
+          }
 
           return checkbox;
 
@@ -410,6 +414,9 @@
           const preview = coreSystem.getModule('ConversationPreview');
           if (preview) {
             preview.cleanup();
+          }
+          if (window.ChatGPTExport) {
+            window.ChatGPTExport.clearBadges();
           }
           // Not every exit reloads the page (e.g. a run with nothing selected).
           document.querySelectorAll('[data-bulk-delete-conversation-owner="true"]').forEach((row) => {

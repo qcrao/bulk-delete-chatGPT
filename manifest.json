@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "ChatGPT Bulk Delete",
   "default_locale": "en",
-  "version": "7.13",
+  "version": "7.14",
   "description": "__MSG_extDescription__",
   "icons": {
     "48": "icon48.png"
@@ -33,6 +33,7 @@
         "confetti.js",
         "checkboxManager.js",
         "conversationPreview.js",
+        "conversationExport.js",
         "selectionBar.js"
       ],
       "run_at": "document_idle"
